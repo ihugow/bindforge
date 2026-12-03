@@ -45,6 +45,31 @@ jobs:
       - name: Tests (all features)
         run: cargo test --workspace --all-features --locked
 
+  # The declared rust-version of each crate group must actually build.
+  # The Tauri shell declares 1.90 (required by Tauri itself); it is not rebuilt here.
+  minimum-rust:
+    name: Minimum Rust (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core 1.82
+            toolchain: "1.82.0"
+            packages: -p remap-core -p remap-config
+          - name: workspace 1.89
+            toolchain: "1.89.0"
+            packages: --workspace
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check ${{ matrix.packages }} --all-targets --all-features --locked
+
   desktop:
     name: Desktop (frontend and Tauri shell)
     runs-on: ubuntu-24.04

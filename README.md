@@ -71,7 +71,8 @@ que testes do core/daemon não exijam GTK/WebKit ou acesso à rede. Ele usa o me
 
 ## Rodar o core e o daemon
 
-Requer Rust/Cargo **1.87+** para o workspace atual (core isolado: MSRV declarado 1.82).
+Requer Rust/Cargo **1.89+** para o workspace atual (core isolado: MSRV declarado 1.82;
+shell desktop Tauri: 1.90+). As versões mínimas são verificadas no CI.
 O core/daemon não precisam de bibliotecas gráficas. A enumeração Linux usa libudev;
 para compilar esse adaptador no Fedora, instale `systemd-devel` se estiver ausente.
 A interface e o daemon rodam como usuário comum. Somente o helper de autorização
