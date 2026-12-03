@@ -25,8 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # dbus-daemon: integration tests start their own private buses.
+      # libkf6config-bin: kreadconfig6/kwriteconfig6, used by the legacy bridge migration.
       - name: Install system dependencies
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config dbus-daemon
+        run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libudev-dev pkg-config dbus-daemon libkf6config-bin
+          && command -v kreadconfig6 kwriteconfig6
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}

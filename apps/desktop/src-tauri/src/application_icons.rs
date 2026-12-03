@@ -110,7 +110,8 @@ mod tests {
         let game = entry("Icon=steam_icon_1808500\n");
         assert!(matches_app(&game, "steam:1808500"));
         assert!(!matches_app(&game, "steam:180850"));
-        let game = entry("Exec=steam steam://rungameid/1808500\n");
+        // GIO rejects entries whose executable is not installed; Steam must not be required.
+        let game = entry("Exec=true steam://rungameid/1808500\n");
         assert!(matches_app(&game, "steam:1808500"));
         assert!(!matches_app(&game, "steam:180850"));
     }
