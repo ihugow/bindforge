@@ -82,7 +82,7 @@ mod tests {
         let landscape = Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 900, 300).unwrap();
         landscape.fill(0x123456ff);
         landscape.savev(cache.join("440_library_600x900.jpg"), "jpeg", &[]).unwrap();
-        let covers = find_at(vec!["steam:570", "steam:730", "steam:570", "steam:57", "steam:440"].into_iter().map(str::to_string).collect(), &[root.clone()]).unwrap();
+        let covers = find_at(vec!["steam:570", "steam:730", "steam:570", "steam:57", "steam:440"].into_iter().map(str::to_string).collect(), std::slice::from_ref(&root)).unwrap();
         assert_eq!(covers.len(), 2);
         assert_eq!(covers[0].app_id, "steam:570");
         assert_eq!(covers[1].app_id, "steam:730");

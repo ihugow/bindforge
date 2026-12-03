@@ -320,7 +320,7 @@ mod tests {
     }
     #[test]
     fn validates_versions_fallback_ids_and_actions() {
-        let mut c = Config::default(); c.version = 2; assert!(c.validate().is_err());
+        let mut c = Config { version: 2, ..Default::default() }; assert!(c.validate().is_err());
         c = Config::default(); c.profiles[0].enabled = false; assert!(c.validate().is_err());
         c = Config::default(); c.profiles[1].id = "default".into(); assert!(c.validate().is_err());
         c = Config::default(); c.profiles[1].rules.clear(); assert!(c.validate().is_err());
