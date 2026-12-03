@@ -25,12 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # dbus-daemon: integration tests start their own private buses.
-      # libkf6config-bin: kreadconfig6/kwriteconfig6, used by the legacy bridge migration.
+      # Ubuntu 24.04 has no Plasma 6 tools, so the legacy bridge migration test
+      # (kreadconfig6/kwriteconfig6) skips itself here and only runs on a Plasma host.
       - name: Install system dependencies
-        run: >
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends
-          libudev-dev pkg-config dbus-daemon libkf6config-bin
-          && command -v kreadconfig6 kwriteconfig6
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libudev-dev pkg-config dbus-daemon
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
