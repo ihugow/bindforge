@@ -3,7 +3,7 @@
 mod store;
 mod device;
 pub use device::{inspect, resolve, identities, Target};
-pub use store::{apply_system, managed, revoked, ensure_not_revoked};
+pub use store::{apply_system, managed, revoked, ensure_not_revoked, RevocationWatch};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

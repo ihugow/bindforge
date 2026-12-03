@@ -64,7 +64,12 @@ Interfaces virtuais, saídas do BindForge e identidades ambíguas são recusadas
 Uma revogação fica em um arquivo `.revoked` com a mesma identidade/hash da regra,
 conteúdo canônico e propriedade administrativa. Ele não é uma regra udev. O daemon
 recebe uma política de acesso da aplicação, verifica-a antes de abrir/grab e consulta
-a revogação periodicamente durante a captura (intervalo de 100 ms). Uma falha da
+a revogação periodicamente durante a captura. A consulta ao arquivo roda em uma
+thread própria por captura (intervalo de 100 ms) e publica o resultado em um
+indicador; a tarefa de entrada apenas lê esse indicador a cada 100 ms, sem acesso a
+disco nem cálculo de hash. Uma revogação é, portanto, observada em até cerca de
+200 ms. A negação é definitiva para aquela captura: revogação, diretório de regras
+não confiável ou falha da própria verificação exigem uma nova ativação. Uma falha da
 política encerra o worker pelo mesmo caminho que libera teclas, saída e grab.
 A interface também confirma a pausa após a autenticação para cobrir uma ativação
 feita enquanto a janela do polkit estava aberta. Entrada sem histórico de revogação
