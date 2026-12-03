@@ -83,9 +83,18 @@ impl EmergencyChord {
             0 => { self.0.remove(&event.code()); false },
             _ => false,
         };
-        event.code() == KeyCode::KEY_PAUSE.0 && fresh_press
-            && [KeyCode::KEY_LEFTCTRL, KeyCode::KEY_RIGHTCTRL].iter().any(|key| self.0.contains(&key.0))
+        event.code() == KeyCode::KEY_PAUSE.0 && fresh_press && self.modifiers_held()
+    }
+    fn modifiers_held(&self) -> bool {
+        [KeyCode::KEY_LEFTCTRL, KeyCode::KEY_RIGHTCTRL].iter().any(|key| self.0.contains(&key.0))
             && [KeyCode::KEY_LEFTALT, KeyCode::KEY_RIGHTALT].iter().any(|key| self.0.contains(&key.0))
+    }
+    /// Adopt the kernel key state after lost events. A Pause press that was lost
+    /// while the modifiers are down still counts: the emergency stop must not be missed.
+    pub fn resync(&mut self, pressed: &BTreeSet<u16>) -> bool {
+        let fresh_pause = pressed.contains(&KeyCode::KEY_PAUSE.0) && !self.0.contains(&KeyCode::KEY_PAUSE.0);
+        self.0.clone_from(pressed);
+        fresh_pause && self.modifiers_held()
     }
 }
 #[derive(Default)]
@@ -133,6 +142,16 @@ impl Engine {
         let mut out = vec![];
         for code in changed { let output = self.held.remove(&code).unwrap(); self.release(&output, &mut out); self.blocked.insert(code); }
         self.plan = plan; out
+    }
+    /// Reconcile with the kernel key state after it dropped events (SYN_DROPPED).
+    /// Lost releases are released first, so no synthetic key stays stuck; lost presses
+    /// are then applied through the current plan. Controls blocked by a profile change
+    /// stay blocked while they remain physically held.
+    pub fn resync(&mut self, pressed: &BTreeSet<u16>, out: &mut Vec<InputEvent>) {
+        let stale: Vec<_> = self.held.keys().copied().filter(|code| !pressed.contains(code)).collect();
+        for code in stale { let output = self.held.remove(&code).unwrap(); self.release(&output, out); }
+        self.blocked.retain(|code| pressed.contains(code));
+        for &code in pressed { self.event_into(key(code, 1), out); }
     }
     pub fn release_all(&mut self) -> Vec<InputEvent> {
         let mut out = vec![];
@@ -262,6 +281,58 @@ mod tests {
         assert!(!chord.event(key(KeyCode::KEY_PAUSE.0, 1)));
         assert!(!chord.event(key(KeyCode::KEY_LEFTCTRL.0, 0)));
         assert!(!chord.event(key(KeyCode::KEY_PAUSE.0, 1)));
+    }
+    fn pressed(codes: &[u16]) -> BTreeSet<u16> { codes.iter().copied().collect() }
+    #[test]
+    fn resync_releases_lost_releases_keeps_live_holds_and_shared_modifiers() {
+        let p = keyboard_profile(&[("CapsLock", Action::KeyChord(vec!["Ctrl".into(), "V".into()])), ("A", Action::KeyChord(vec!["Ctrl".into(), "C".into()]))]);
+        let mut engine = Engine::new(Plan::compile_keyboard(&p, "fixture").unwrap());
+        engine.event(key(58, 1)); engine.event(key(30, 1)); engine.event(key(32, 1));
+        // CapsLock and D were released while events were dropped; A is still down.
+        let mut out = vec![];
+        engine.resync(&pressed(&[30]), &mut out);
+        assert_eq!(events(out), vec![(32, 0), (47, 0)]);
+        assert_eq!(events(engine.event(key(30, 2))), vec![(46, 2)]);
+        assert_eq!(events(engine.event(key(30, 0))), vec![(46, 0), (29, 0)]);
+        // Stale queued events for already reconciled keys are harmless.
+        assert!(engine.event(key(58, 0)).is_empty());
+        assert!(engine.release_all().is_empty());
+    }
+    #[test]
+    fn resync_applies_lost_presses_through_the_plan_and_is_idempotent() {
+        let mut engine = Engine::new(plan(&[(8, Action::KeyChord(vec!["V".into()]))]));
+        let mut out = vec![];
+        engine.resync(&pressed(&[272, 275]), &mut out);
+        assert_eq!(events(std::mem::take(&mut out)), vec![(272, 1), (47, 1)]);
+        engine.resync(&pressed(&[272, 275]), &mut out);
+        assert!(out.is_empty());
+        // The queued press that follows the snapshot must not press twice.
+        assert!(engine.event(key(275, 1)).is_empty());
+        assert_eq!(events(engine.event(key(275, 0))), vec![(47, 0)]);
+        assert_eq!(events(engine.release_all()), vec![(272, 0)]);
+    }
+    #[test]
+    fn resync_keeps_profile_change_block_until_the_physical_release() {
+        let mut engine = Engine::new(plan(&[(8, Action::KeyChord(vec!["V".into()]))]));
+        engine.event(key(275, 1));
+        engine.replace(plan(&[(8, Action::KeyChord(vec!["C".into()]))]));
+        let mut out = vec![];
+        engine.resync(&pressed(&[275]), &mut out);
+        assert!(out.is_empty(), "a held control must not fire the new profile action");
+        engine.resync(&pressed(&[]), &mut out);
+        assert!(out.is_empty());
+        assert_eq!(events(engine.event(key(275, 1))), vec![(46, 1)]);
+    }
+    #[test]
+    fn emergency_chord_resync_detects_a_lost_pause_press_only_once() {
+        let mut chord = EmergencyChord::default();
+        chord.event(key(KeyCode::KEY_LEFTCTRL.0, 1));
+        let all = pressed(&[KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_LEFTALT.0, KeyCode::KEY_PAUSE.0]);
+        assert!(!chord.resync(&pressed(&[KeyCode::KEY_LEFTCTRL.0, KeyCode::KEY_LEFTALT.0])));
+        assert!(chord.resync(&all));
+        assert!(!chord.resync(&all));
+        assert!(!chord.resync(&pressed(&[KeyCode::KEY_PAUSE.0])));
+        assert!(!chord.event(key(KeyCode::KEY_PAUSE.0, 1)), "Pause was already down");
     }
 
 }

@@ -65,8 +65,17 @@ Quadros são emitidos ao SYN_REPORT, preservando a ordem e os limites dos relat�
 Os buffers de quadro e saída são reutilizados; movimentos e rolagem são adicionados
 diretamente à saída, sem criar um vetor para cada evento. A leitura percorre o
 iterador evdev sem copiá-lo para um vetor intermediário.
-SYN_DROPPED, erro de leitura, quadro acima de 4096 eventos ou falha de saída encerram
-o remapeamento e liberam entrada/saída. Somente remoção física (ENODEV/ENXIO ou
+SYN_DROPPED (fila do kernel cheia) não encerra a captura: o quadro parcial e o
+restante da leitura são descartados, o estado físico das teclas é consultado no
+kernel e o motor é ressincronizado. Saídas cujo controle físico já foi solto são
+liberadas primeiro; pressionamentos perdidos são aplicados pelo plano atual;
+controles bloqueados por troca de perfil continuam bloqueados enquanto estiverem
+pressionados. Um Pause perdido com Ctrl e Alt pressionados ainda aciona a pausa de
+emergência. Movimento relativo perdido não é recuperado. Cada estouro é contado e
+registrado no log do daemon, no máximo uma vez a cada 10 segundos. A ressincronização é
+coberta por testes do motor; o estouro real da fila não foi reproduzido em hardware.
+Erro de leitura, falha ao consultar o estado, quadro acima de 4096 eventos ou falha
+de saída encerram o remapeamento e liberam entrada/saída. Somente remoção física (ENODEV/ENXIO ou
 fim do fluxo) permite a reconexão automática de uma captura previamente ativada;
 outros erros exigem ativação explícita. Não há medição de latência de ponta a ponta;
 a remoção da espera fixa não representa uma garantia de latência zero.

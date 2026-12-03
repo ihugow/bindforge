@@ -174,7 +174,7 @@ impl Worker {
         let kind = device.kind;
         let wake = Arc::new(Wake::new()?); let worker_wake = wake.clone();
         let thread = thread::Builder::new().name(format!("{}-remapper", kind.name())).spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pump(&mut source, output, plan, &commands, &stop, kind, guard.as_ref(), &worker_wake, &removed)))
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| pump(&mut source, output, plan, kind, Link { commands: &commands, stop: &stop, wake: &worker_wake, disconnected: &removed, guard: guard.as_ref() })))
                 .unwrap_or_else(|_| { removed.store(false, Ordering::Relaxed); Err("A tarefa de entrada falhou e foi encerrada.".into()) });
             // Closing RawDevice releases EVIOCGRAB even on errors/panic.
             drop(source);
@@ -239,12 +239,39 @@ impl CaptureAuthorization<'_> {
         Ok(())
     }
 }
-fn pump(source: &mut RawDevice, mut output: VirtualDevice, plan: Plan, commands: &mpsc::Receiver<Control>, stop: &AtomicBool, kind: InputKind, guard: &(dyn Fn() -> Result<(), String> + Send + Sync), wake: &Wake, disconnected: &AtomicBool) -> Result<(),String> {
+fn removed(e: &io::Error) -> bool {
+    [rustix::io::Errno::NODEV.raw_os_error(), rustix::io::Errno::NXIO.raw_os_error()].into_iter().any(|code| e.raw_os_error() == Some(code))
+}
+/// Shared state between a worker thread and its owner.
+struct Link<'a> {
+    commands: &'a mpsc::Receiver<Control>, stop: &'a AtomicBool, wake: &'a Wake, disconnected: &'a AtomicBool,
+    guard: &'a (dyn Fn() -> Result<(), String> + Send + Sync),
+}
+/// Recovery from a kernel queue overflow is otherwise invisible. Report it on the
+/// daemon log, at most once per interval so a stalled system cannot flood it.
+#[derive(Default)]
+struct Overflows { total: u64, reported: u64, last_report: Option<Instant> }
+impl Overflows {
+    const INTERVAL: Duration = Duration::from_secs(10);
+    /// Counts one overflow; returns how many happened since the last report when one is due.
+    fn record(&mut self, now: Instant) -> Option<u64> {
+        self.total += 1;
+        if self.last_report.is_some_and(|at| now.duration_since(at) < Self::INTERVAL) { return None; }
+        let unreported = self.total - self.reported;
+        self.reported = self.total; self.last_report = Some(now);
+        Some(unreported)
+    }
+}
+const EMERGENCY: &str = "Teclado pausado pelo atalho físico de emergência Ctrl + Alt + Pause.";
+fn pump(source: &mut RawDevice, mut output: VirtualDevice, plan: Plan, kind: InputKind, link: Link) -> Result<(),String> {
+    let Link { commands, stop, wake, disconnected, guard } = link;
     let mut engine = Engine::new(plan); let mut frame = Vec::with_capacity(32); let mut out = Vec::with_capacity(32); let mut emergency = EmergencyChord::default();
+    let mut overflows = Overflows::default();
     let result = (|| {
         let input_fd = source.as_fd().try_clone_to_owned().map_err(|e| e.to_string())?;
         let mut authorization = CaptureAuthorization { guard, last_check: None };
         while !stop.load(Ordering::Relaxed) {
+            let mut dropped = false;
             authorization.check()?;
             while let Ok(Control::Apply(plan, ack)) = commands.try_recv() {
                 let result = emit(&mut output, &engine.replace(plan));
@@ -253,7 +280,7 @@ fn pump(source: &mut RawDevice, mut output: VirtualDevice, plan: Plan, commands:
             let mut events = match source.fetch_events() {
                 Ok(events) => events.peekable(), Err(e) if e.kind() == io::ErrorKind::WouldBlock => { wake.wait(&input_fd, authorization.remaining())?; continue; },
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) if [rustix::io::Errno::NODEV.raw_os_error(), rustix::io::Errno::NXIO.raw_os_error()].into_iter().any(|code| e.raw_os_error() == Some(code)) => {
+                Err(e) if removed(&e) => {
                     disconnected.store(true, Ordering::Relaxed);
                     return Err(error("Dispositivo desconectado ou leitura interrompida", e));
                 },
@@ -262,13 +289,13 @@ fn pump(source: &mut RawDevice, mut output: VirtualDevice, plan: Plan, commands:
             if events.peek().is_none() { disconnected.store(true, Ordering::Relaxed); return Err("O dispositivo encerrou o fluxo de eventos.".into()); }
             for event in events {
                 if event.event_type() == EventType::SYNCHRONIZATION {
-                    if event.code() == 3 { return Err("O fluxo do dispositivo perdeu eventos. Remapeamento pausado; ative novamente.".into()); }
+                    // SYN_DROPPED: the kernel queue overflowed. The rest of this read predates
+                    // the key state queried below, so it is discarded with the partial frame.
+                    if event.code() == 3 { dropped = true; break; }
                     if event.code() == 0 {
                         out.clear();
                         for input in frame.drain(..) {
-                            if kind == InputKind::Keyboard && emergency.event(input) {
-                                return Err("Teclado pausado pelo atalho físico de emergência Ctrl + Alt + Pause.".into());
-                            }
+                            if kind == InputKind::Keyboard && emergency.event(input) { return Err(EMERGENCY.into()); }
                             engine.event_into(input, &mut out);
                         }
                         emit(&mut output, &out)?;
@@ -278,6 +305,23 @@ fn pump(source: &mut RawDevice, mut output: VirtualDevice, plan: Plan, commands:
                     // Actual key repeat is EV_KEY value 2 and remains in the input stream.
                     if frame.len() >= 4096 { return Err("Quadro de entrada excedeu o limite. Remapeamento pausado.".into()); }
                     frame.push(event);
+                }
+            }
+            if dropped {
+                // Keep capturing: reconcile with the physical state instead of pausing.
+                // Events still queued are replayed afterwards and are harmless duplicates.
+                frame.clear();
+                let pressed: std::collections::BTreeSet<u16> = match source.get_key_state() {
+                    Ok(keys) => keys.iter().map(|key| key.0).collect(),
+                    Err(e) => {
+                        if removed(&e) { disconnected.store(true, Ordering::Relaxed); }
+                        return Err(error("Não foi possível ressincronizar o dispositivo após perda de eventos", e));
+                    }
+                };
+                if kind == InputKind::Keyboard && emergency.resync(&pressed) { return Err(EMERGENCY.into()); }
+                out.clear(); engine.resync(&pressed, &mut out); emit(&mut output, &out)?;
+                if let Some(count) = overflows.record(Instant::now()) {
+                    eprintln!("Input queue overflow on {}: events were lost, state resynchronized and capture kept ({count} since last report, {} total).", kind.name(), overflows.total);
                 }
             }
         }
@@ -343,7 +387,7 @@ fn isolated_test(kind: InputKind) -> Result<(),String> {
     let plan = Plan(std::collections::BTreeMap::from([(source_code,vec![KeyCode::KEY_V.0])]));
     let (send, commands) = mpsc::sync_channel(2); let stop = Arc::new(AtomicBool::new(false)); let worker_stop = stop.clone();
     let wake = Arc::new(Wake::new()?); let worker_wake = wake.clone();
-    let worker = thread::spawn(move || pump(&mut source, output, plan, &commands, &worker_stop, kind, &|| Ok(()), &worker_wake, &AtomicBool::new(false)));
+    let worker = thread::spawn(move || pump(&mut source, output, plan, kind, Link { commands: &commands, stop: &worker_stop, wake: &worker_wake, disconnected: &AtomicBool::new(false), guard: &|| Ok(()) }));
     let result = (|| {
         let button = |value| InputEvent::new(EventType::KEY.0,source_code,value);
         input.emit(&[button(1),button(0)]).map_err(|e| e.to_string())?;
@@ -438,6 +482,16 @@ mod tests {
         assert_eq!(authorization.remaining(), Duration::ZERO);
     }
 
+    #[test]
+    fn overflow_reports_are_rate_limited_and_never_lose_the_count() {
+        let mut overflows = Overflows::default();
+        let start = Instant::now();
+        assert_eq!(overflows.record(start), Some(1));
+        assert_eq!(overflows.record(start + Duration::from_secs(1)), None);
+        assert_eq!(overflows.record(start + Duration::from_secs(9)), None);
+        assert_eq!(overflows.record(start + Overflows::INTERVAL), Some(3));
+        assert_eq!(overflows.total, 4);
+    }
     #[test]
     fn logitech_composite_mouse_accepts_keyboard_media_and_volume_capabilities() {
         assert!(physical_mouse(DeviceKind::Composite, DeviceConnection::Usb, "Logitech G Pro"));
