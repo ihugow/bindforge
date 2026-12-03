@@ -1,4 +1,4 @@
-use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt}, path::{Path, PathBuf}, process::{Command, Stdio}, thread, time::{Duration, Instant}};
+use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
 use crate::{Action, ApplyResult, Target, HEADER, RULE_DIR, UINPUT_FILE, UINPUT_RULE};
 
 const PREFIX: &str = "72-bindforge-access-";
@@ -100,7 +100,48 @@ pub fn revoked(target: &Target) -> Result<bool, String> {
     Ok(Store::system()?.expected(&target.selector.revoked_filename(), &target.selector.render())?.is_some())
 }
 pub fn ensure_not_revoked(target: &Target) -> Result<(), String> {
-    if revoked(target)? { Err("Acesso revogado no BindForge. Use Gerenciar acesso → Conceder acesso antes de ativar novamente.".into()) } else { Ok(()) }
+    if revoked(target)? { Err(REVOKED.into()) } else { Ok(()) }
+}
+const REVOKED: &str = "Acesso revogado no BindForge. Use Gerenciar acesso → Conceder acesso antes de ativar novamente.";
+#[derive(Debug, Default)]
+struct WatchState { denied: AtomicBool, message: Mutex<String> }
+/// Watches one target's revocation record from its own thread, so the input thread
+/// never does file I/O or hashing: `check` is a single atomic load.
+///
+/// A denial is final for this watch: revocation, an untrusted rule directory or a
+/// failed check all latch it. The thread ends once the watch is dropped or denied.
+#[derive(Debug)]
+pub struct RevocationWatch(Arc<WatchState>);
+impl RevocationWatch {
+    pub const INTERVAL: Duration = Duration::from_millis(100);
+    /// Checks once synchronously, so an already revoked target is refused before any device is opened.
+    pub fn start(target: &Target) -> Result<Self, String> {
+        Self::spawn(Store::system, target.selector.revoked_filename(), target.selector.render(), Self::INTERVAL)
+    }
+    fn spawn(open: impl Fn() -> Result<Store, String> + Send + 'static, name: String, rule: String, interval: Duration) -> Result<Self, String> {
+        // The directory is re-validated on every check, exactly like a direct query.
+        let check = move || if open()?.expected(&name, &rule)?.is_some() { Err(REVOKED.to_string()) } else { Ok(()) };
+        check()?;
+        let state = Arc::new(WatchState::default());
+        let watched = Arc::downgrade(&state);
+        thread::Builder::new().name("revocation-watch".into()).spawn(move || loop {
+            thread::sleep(interval);
+            let Some(state) = watched.upgrade() else { return; };
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check))
+                .unwrap_or_else(|_| Err("A verificação de autorização falhou e a captura foi encerrada.".into()));
+            if let Err(message) = result {
+                // Publish the reason before the flag, so a reader never sees an empty denial.
+                *state.message.lock().unwrap_or_else(|e| e.into_inner()) = message;
+                state.denied.store(true, Ordering::Release);
+                return;
+            }
+        }).map_err(|e| e.to_string())?;
+        Ok(Self(state))
+    }
+    pub fn check(&self) -> Result<(), String> {
+        if !self.0.denied.load(Ordering::Acquire) { return Ok(()); }
+        Err(self.0.message.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
 }
 /// No inherited command paths, shell, caller-provided environment or unbounded subprocess waits.
 fn command(program: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
@@ -143,7 +184,7 @@ pub fn apply_system(target: &Target, action: Action) -> Result<ApplyResult, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Fixture(Store);
     impl Fixture {
@@ -217,6 +258,50 @@ mod tests {
         assert!(f.0.read(&a.selector.revoked_filename()).unwrap().is_some());
         f.0.apply(&a, Action::Grant, |_| Ok(())).unwrap();
         assert!(f.0.read(&a.selector.revoked_filename()).unwrap().is_none());
+    }
+
+    fn wait_for(mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !done() { assert!(Instant::now() < deadline, "watch did not react"); thread::sleep(Duration::from_millis(2)); }
+    }
+    fn watch(f: &Fixture, target: &Target) -> Result<RevocationWatch, String> {
+        let (path, owner) = (f.0.path.clone(), f.0.owner);
+        RevocationWatch::spawn(move || Ok(Store { path: path.clone(), owner }), target.selector.revoked_filename(), target.selector.render(), Duration::from_millis(5))
+    }
+    #[test]
+    fn watch_refuses_a_revoked_target_and_latches_a_later_revocation_of_its_own_target_only() {
+        let f = Fixture::new(); let a = f.target("a"); let b = f.target("b");
+        f.0.apply(&a, Action::Grant, |_| Ok(())).unwrap(); f.0.apply(&b, Action::Grant, |_| Ok(())).unwrap();
+        let (watch_a, watch_b) = (watch(&f, &a).unwrap(), watch(&f, &b).unwrap());
+        assert!(watch_a.check().is_ok());
+        f.0.apply(&a, Action::Revoke, |_| Ok(())).unwrap();
+        wait_for(|| watch_a.check().is_err());
+        assert!(watch_a.check().unwrap_err().contains("revogado"));
+        assert!(watch(&f, &a).unwrap_err().contains("revogado"));
+        // A new grant needs a new activation: the old watch stays denied.
+        f.0.apply(&a, Action::Grant, |_| Ok(())).unwrap();
+        thread::sleep(Duration::from_millis(30));
+        assert!(watch_a.check().is_err());
+        assert!(watch(&f, &a).is_ok());
+        assert!(watch_b.check().is_ok());
+    }
+    #[test]
+    fn watch_fails_closed_when_the_record_cannot_be_trusted_and_stops_when_dropped() {
+        let f = Fixture::new(); let a = f.target("a");
+        let polls = Arc::new(AtomicUsize::new(0)); let counter = polls.clone();
+        let (path, owner) = (f.0.path.clone(), f.0.owner);
+        let watching = RevocationWatch::spawn(move || { counter.fetch_add(1, Ordering::Relaxed); Ok(Store { path: path.clone(), owner }) },
+            a.selector.revoked_filename(), a.selector.render(), Duration::from_millis(5)).unwrap();
+        wait_for(|| polls.load(Ordering::Relaxed) >= 3);
+        drop(watching);
+        thread::sleep(Duration::from_millis(30));
+        let settled = polls.load(Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(40));
+        assert_eq!(polls.load(Ordering::Relaxed), settled, "the watch thread must end with its owner");
+        let tampered = watch(&f, &a).unwrap();
+        fs::write(f.0.path.join(a.selector.revoked_filename()), "# Edited by someone else\n").unwrap();
+        wait_for(|| tampered.check().is_err());
+        assert!(!tampered.check().unwrap_err().is_empty());
     }
 
 }

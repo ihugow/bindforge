@@ -75,8 +75,9 @@ fn run_kde(once: bool) -> Result<(), String> {
     let input = platform_linux::native::InputSession::with_access_policy(std::sync::Arc::new(|device| {
         let kind = match device.kind { platform_linux::native::InputKind::Mouse => bindforge_access::Kind::Mouse, platform_linux::native::InputKind::Keyboard => bindforge_access::Kind::Keyboard };
         let target = bindforge_access::inspect(&device.interface_id, kind)?;
-        bindforge_access::ensure_not_revoked(&target)?;
-        Ok(std::sync::Arc::new(move || bindforge_access::ensure_not_revoked(&target)))
+        // The revocation record is polled off the input thread; the guard only reads a flag.
+        let watch = bindforge_access::RevocationWatch::start(&target)?;
+        Ok(std::sync::Arc::new(move || watch.check()))
     }));
     let _session_guard = platform_linux::native::session::SessionGuard::system(input.clone())?;
     let registrations = |config: &remap_config::Config| -> Result<Vec<platform_linux::native::DeviceRegistration>, String> {

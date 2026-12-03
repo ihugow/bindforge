@@ -60,7 +60,9 @@ A tarefa de entrada aguarda disponibilidade do evdev com `poll`, sem espera fixa
 entre leituras. Um `eventfd` acorda a mesma espera para troca de perfil, pausa e
 encerramento, mesmo com mouse/teclado parado. A espera tem como prazo a próxima
 verificação de autorização (100ms); esse prazo não atrasa a entrada, pois eventos e
-comandos acordam a tarefa antes dele. O fluxo independe da espera KWin de 500ms.
+comandos acordam a tarefa antes dele. Essa verificação é só a leitura de um indicador:
+a consulta ao registro de revogação roda em outra thread
+([acesso aos dispositivos](device-access.md)). O fluxo independe da espera KWin de 500ms.
 Quadros são emitidos ao SYN_REPORT, preservando a ordem e os limites dos relatórios.
 Os buffers de quadro e saída são reutilizados; movimentos e rolagem são adicionados
 diretamente à saída, sem criar um vetor para cada evento. A leitura percorre o
