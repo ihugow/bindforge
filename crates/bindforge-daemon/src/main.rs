@@ -137,8 +137,12 @@ fn run_kde(once: bool) -> Result<(), String> {
             match remap_config::load(&path) {
                 Ok(next) => {
                     if next != config {
-                        if next.devices != config.devices { input.devices(registrations(&next)?); }
-                        match switcher.replace_profiles(next.validate()?, &last_event) {
+                        // A failed device inventory rejects this reload; it must not stop the daemon.
+                        let applied = (|| {
+                            if next.devices != config.devices { input.devices(registrations(&next)?); }
+                            switcher.replace_profiles(next.validate()?, &last_event)
+                        })();
+                        match applied {
                             Ok(()) => { config = next; reloaded = true; last_error = None; eprintln!("Saved profiles loaded: revision {}.", config.revision); },
                             Err(e) => { if last_error.as_ref() != Some(&e) { eprintln!("Native mapping rejected: {e}"); } last_error = Some(e); },
                         }

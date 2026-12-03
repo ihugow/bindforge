@@ -181,10 +181,8 @@ fn reconcile_using(state: &mut State, kind: InputKind,
         let guard = state.policy.as_ref().ok_or("Reinicie o daemon para habilitar a verificação de autorizações.")?(&device)?;
         guard()?;
         let device_name = device.name.clone();
-        match start(device, plan, guard) {
-            Ok(worker) => { state.slots[index].workers.push(worker); state.slots[index].message = format!("Conexão ativa: {}", device_name); }
-            Err(error) => return Err(error),
-        }
+        let worker = start(device, plan, guard)?;
+        state.slots[index].workers.push(worker); state.slots[index].message = format!("Conexão ativa: {}", device_name);
     }
     Ok(())
 }
@@ -296,7 +294,8 @@ mod tests {
         session.focus(true);
         assert!(session.statuses().iter().all(|s| !s.active), "bridge recovery must require activation");
     }
-    fn populated_session(fail_keyboard: bool) -> (InputSession, Arc<Mutex<Vec<Plan>>>, Arc<Mutex<Vec<Plan>>>) {
+    type Applied = Arc<Mutex<Vec<Plan>>>;
+    fn populated_session(fail_keyboard: bool) -> (InputSession, Applied, Applied) {
         let session = InputSession::default();
         let applied_mouse = Arc::new(Mutex::new(vec![])); let applied_keyboard = Arc::new(Mutex::new(vec![]));
         for (kind, applied, fail) in [(InputKind::Mouse, applied_mouse.clone(), false), (InputKind::Keyboard, applied_keyboard.clone(), fail_keyboard)] {
