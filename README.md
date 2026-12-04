@@ -477,7 +477,7 @@ cargo run -p bindforge-daemon --features kde-dbus -- --kde
 O daemon carrega a ponte automaticamente e recebe o foco inicial e mudanças
 seguintes. Ao reiniciar o daemon ou o KWin, a ponte é carregada novamente, sem
 habilitação manual nas configurações do KDE.
-O receptor aceita `FocusChanged` e `FocusChangedWithProcess` somente do dono atual de `org.kde.KWin`.
+O receptor aceita `FocusChanged`, `FocusChangedWithProcess` e `FocusChangedWithDetails` somente do dono atual de `org.kde.KWin`.
 A perda/troca desse dono retorna ao fallback e inicia a recuperação da ponte.
 
 Para testar a ponte sem tocar no KDE, requer `dbus-daemon` no PATH:

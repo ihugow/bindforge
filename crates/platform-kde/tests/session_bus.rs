@@ -155,6 +155,18 @@ fn authenticates_and_recovers_across_compositor_owner_changes() {
     assert_eq!(monitor.next_event().unwrap(), focused("steam_proton"));
     send_process(&kwin, "steam_proton", "0").unwrap();
     assert_eq!(monitor.next_event().unwrap(), focused("steam_proton"));
+    // The program name separates windows that share an application ID, both in
+    // the focus event used to select a profile and in the capture result.
+    let details = |app: &str, program: &str| Proxy::new(&kwin, SERVICE, PATH, INTERFACE).unwrap()
+        .call::<_, _, ()>("FocusChangedWithDetails", &(app, app, "0", program));
+    let program_capture = remap_ipc::dbus::WindowCapture::at_address(&bus.address).unwrap();
+    details("com.modrinth.ModrinthApp", "java").unwrap();
+    assert_eq!(monitor.next_event().unwrap(), Some(WindowEvent::Focused(ActiveWindow { app_id: Some("com.modrinth.ModrinthApp".into()), executable: Some("java".into()), ..Default::default() })));
+    assert_eq!(program_capture.poll_window().unwrap(), Some(("com.modrinth.ModrinthApp".into(), Some("java".into()))));
+    drop(program_capture);
+    details("com.modrinth.ModrinthApp", "").unwrap();
+    assert_eq!(monitor.next_event().unwrap(), focused("com.modrinth.ModrinthApp"));
+    assert!(details("firefox", "bad\nname").is_err());
     let capture = remap_ipc::dbus::WindowCapture::at_address(&bus.address).unwrap();
     kwin.close().unwrap();
     assert!(capture.poll().is_err());

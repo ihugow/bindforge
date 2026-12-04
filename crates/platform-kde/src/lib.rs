@@ -3,8 +3,9 @@
 pub mod dbus;
 use remap_core::{ActiveWindow, WindowEvent};
 
-/// Proposed D-Bus payload: app ID only. KWin resourceClass is a fallback;
+/// The application ID of a focus event. KWin resourceClass is a fallback;
 /// executable paths cannot be inferred from it. Titles are deliberately omitted.
+/// The receiver adds the window's program name (KWin resourceName) separately.
 #[derive(Debug, Clone)]
 pub struct KwinFocus { pub desktop_file_name: String, pub resource_class: String }
 impl KwinFocus {

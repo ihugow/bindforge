@@ -9,7 +9,7 @@ test('publishes initial focus, changes and no-focus using the D-Bus contract', (
   let onFocus;
   vm.runInNewContext(script, {
     workspace: {
-      activeWindow: { desktopFileName: 'firefox', resourceClass: 'Firefox', pid: 123, caption: 'private title' },
+      activeWindow: { desktopFileName: 'firefox', resourceClass: 'Firefox', resourceName: 'firefox-bin', pid: 123, caption: 'private title' },
       windowActivated: { connect(handler) { onFocus = handler; } },
     },
     callDBus(...args) { calls.push(args); },
@@ -17,8 +17,8 @@ test('publishes initial focus, changes and no-focus using the D-Bus contract', (
   onFocus({ resourceClass: 'org.kde.konsole', pid: -1 });
   onFocus(null);
   assert.deepEqual(calls, [
-    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithProcess', 'firefox', 'Firefox', '123'],
-    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithProcess', '', 'org.kde.konsole', '0'],
-    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithProcess', '', '', '0'],
+    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithDetails', 'firefox', 'Firefox', '123', 'firefox-bin'],
+    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithDetails', '', 'org.kde.konsole', '0', ''],
+    ['org.bindforge.Daemon', '/org/bindforge/Daemon', 'org.bindforge.Daemon.Focus1', 'FocusChangedWithDetails', '', '', '0', ''],
   ]);
 });

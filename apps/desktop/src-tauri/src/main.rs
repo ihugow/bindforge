@@ -370,7 +370,7 @@ fn stop_daemon_status(id: u32, window: tauri::WebviewWindow, state: tauri::State
 
 #[derive(serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum WindowCaptureEvent { Captured { app_id: String }, Error { message: String } }
+enum WindowCaptureEvent { Captured { app_id: String, executable: Option<String> }, Error { message: String } }
 
 #[derive(Default)]
 struct WindowCaptures {
@@ -418,9 +418,9 @@ async fn start_window_capture(events: tauri::ipc::Channel<WindowCaptureEvent>, w
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(32);
             let mut completed = None;
             while !cancel.load(Ordering::Relaxed) {
-                let result = client.poll();
+                let result = client.poll_window();
                 let event = match result {
-                    Ok(Some(app_id)) => Some(WindowCaptureEvent::Captured { app_id }),
+                    Ok(Some((app_id, executable))) => Some(WindowCaptureEvent::Captured { app_id, executable }),
                     Err(message) => Some(WindowCaptureEvent::Error { message }),
                     Ok(None) if std::time::Instant::now() >= deadline => Some(WindowCaptureEvent::Error { message: "Tempo esgotado. Inicie a captura novamente.".into() }),
                     Ok(None) => None,

@@ -26,6 +26,33 @@ test("editing preserves actions and fallback invariants", () => {
   assert.throws(() => updateProfile(c, { ...draft(), apps: " " }, "new"));
   assert.throws(() => updateProfile(c, { ...draft(), priority: "1.5" }, "new"));
 });
+test("an association can be narrowed to one program of an application", async () => {
+  const { associations, appIds, ruleLines, addAssociation, narrowAssociation, advancedRules, conflictingProfiles } = await import("./profiles.ts");
+  const text = "com.modrinth.ModrinthApp | java\n firefox \ncom.modrinth.ModrinthApp | java\ncom.modrinth.ModrinthApp\nkonsole | \n\n";
+  assert.deepEqual(associations(text), [
+    { app_id: "com.modrinth.ModrinthApp", executable: "java" }, { app_id: "firefox", executable: null },
+    { app_id: "com.modrinth.ModrinthApp", executable: null }, { app_id: "konsole", executable: null },
+  ]);
+  assert.deepEqual(appIds(text), ["com.modrinth.ModrinthApp", "firefox", "konsole"]);
+  assert.equal(addAssociation("firefox", "launcher"), "firefox\nlauncher");
+  assert.equal(addAssociation("launcher | java", "launcher"), "launcher | java", "a detection never widens a narrowed association");
+  assert.equal(narrowAssociation("firefox\nlauncher", "launcher", "java"), "firefox\nlauncher | java");
+  assert.equal(narrowAssociation("launcher | java\nlauncher", "launcher", "java"), "launcher | java");
+  assert.equal(narrowAssociation("firefox", "launcher", "java"), "firefox\nlauncher | java");
+  const c = config();
+  const saved = updateProfile(c, { ...draft(), apps: "launcher | java\nfirefox" }, "game");
+  const rules = saved.profiles.at(-1).rules;
+  assert.deepEqual(rules, [{ app_id: "launcher", executable: "java", title_contains: null }, { app_id: "firefox", executable: null, title_contains: null }]);
+  assert.equal(ruleLines(rules), "launcher | java\nfirefox");
+  assert.equal(advancedRules(rules), false);
+  assert.equal(advancedRules([{ app_id: "a", executable: null, title_contains: "x" }]), true);
+  assert.equal(advancedRules([{ app_id: null, executable: "java", title_contains: null }]), true);
+  const edited = updateProfile(saved, { ...draft(), id: "game", apps: "launcher" }, "unused");
+  assert.deepEqual(edited.profiles.at(-1).rules, [{ app_id: "launcher", executable: null, title_contains: null }]);
+  assert.deepEqual(conflictingProfiles(saved, { ...draft(), apps: "launcher" }).map(p => p.id), [], "the whole application and one of its programs do not overlap");
+  assert.deepEqual(conflictingProfiles(saved, { ...draft(), apps: "launcher | java" }).map(p => p.id), ["game"]);
+  assert.deepEqual(conflictingProfiles(saved, { ...draft(), apps: "firefox" }).map(p => p.id).sort(), ["browser", "game"]);
+});
 test("advanced predicates survive editing without app IDs", () => {
   const c = config(); c.profiles[1].rules = [{ app_id: null, executable: "/bin/editor", title_contains: "Work" }];
   const next = updateProfile(c, { ...draft(), id: "browser", apps: "", name: "Editor" }, "unused");

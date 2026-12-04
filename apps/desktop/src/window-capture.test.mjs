@@ -11,6 +11,15 @@ test("waits for arming, delivers one ID and ignores later events", async () => {
   receive({ kind: "captured", app_id: "bindforge-desktop" });
   dispose(); assert.deepEqual(ids, ["firefox"]); assert.equal(stops, 1);
 });
+test("reports the window's program with the ID and drops a malformed one", async () => {
+  for (const [executable, expected] of [["java", "java"], [" java ", "java"], ["", null], [undefined, null], [null, null], ["bad\nname", null]]) {
+    const seen = []; const states = [];
+    captureWindow(async receive => { receive({ kind: "captured", app_id: "com.modrinth.ModrinthApp", executable }); return () => {}; }, s => states.push(s), (id, program) => seen.push([id, program]));
+    await flush();
+    assert.deepEqual(seen, [["com.modrinth.ModrinthApp", expected]]);
+    assert.deepEqual(states.at(-1), { phase: "captured", appId: "com.modrinth.ModrinthApp", program: expected });
+  }
+});
 test("cancels a late start and never delivers stale results", async () => {
   let resolve; let receive; let stops = 0; const ids = [];
   const dispose = captureWindow(cb => { receive = cb; return new Promise(r => resolve = r); }, () => {}, id => ids.push(id));
