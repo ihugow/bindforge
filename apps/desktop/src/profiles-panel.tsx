@@ -143,8 +143,8 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
           <label htmlFor="profile-icon-file">Ícone do perfil</label>
           <input id="profile-icon-file" type="file" accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon,.ico" aria-describedby="profile-icon-hint" onChange={chooseIcon} />
           <p className="hint" id="profile-icon-hint">PNG, JPG, WebP ou ICO de até 5 MB. Sem imagem, usamos o ícone padrão.</p>
-          {!fallback && <ApplicationIconPicker apps={draft.apps} automaticAppId={automaticIconApp} hasIcon={!!draft.icon || iconLoading}
-            onSelect={icon => patch({ icon })} onPending={setIconSearching} find={findIcons} />}
+          {!fallback && <ApplicationIconPicker apps={draft.apps} automaticAppId={automaticIconApp} hasIcon={!!draft.icon || iconLoading} needsName={!draft.name.trim()}
+            onSelect={icon => patch({ icon })} onName={name => setDraft(d => d && !d.name.trim() ? { ...d, name } : d)} onPending={setIconSearching} find={findIcons} />}
           {draft.icon && <AppButton type="button" className="secondary-button" onClick={() => patch({ icon: null })}>Usar ícone padrão</AppButton>}
           {iconLoading && <p role="status">Preparando ícone…</p>}
         </div></div>

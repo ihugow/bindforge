@@ -100,7 +100,7 @@ output span { display: block; } li { margin-block: 6px; } code { overflow-wrap: 
 
 .button-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .profiles-panel { margin-top: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
-.profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); max-width: 1200px; gap: 18px; list-style: none; padding: 0; margin: 26px 0 0; }
+.profile-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 18px; list-style: none; padding: 0; margin: 26px 0 0; }
 .profile-list > li { min-width: 0; margin: 0; }
 .profile-list .profile-card { position: relative; display: block; width: 100%; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-soft); color: var(--text); text-align: center; box-shadow: 0 8px 24px var(--shadow-soft); transition: transform 180ms ease, border-color 180ms ease, box-shadow 180ms ease; }
 .profile-card::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(circle at var(--shine-x, 50%) var(--shine-y, 30%), #ffffff40, #d9c5ff12 35%, transparent 65%); opacity: 0; transition: opacity 180ms ease; }
