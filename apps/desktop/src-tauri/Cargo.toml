@@ -13,6 +13,7 @@ remap-config = { path = "../../../crates/remap-config" }
 tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 remap-core = { path = "../../../crates/remap-core" }
+tauri-plugin-single-instance = "2"
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -454,7 +454,14 @@ fn stop_window_capture(id: u32, window: tauri::WebviewWindow, state: tauri::Stat
 }
 
 fn main() {
-    let builder = tauri::Builder::default().manage(StatusWatches::default()).manage(WindowCaptures::default())
+    // Registered first so a second launch exits before it builds a window or a tray icon.
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _arguments, _directory| {
+            if let Err(error) = system_tray::reopen(app) {
+                eprintln!("Não foi possível reabrir o BindForge: {error}");
+            }
+        }))
+        .manage(StatusWatches::default()).manage(WindowCaptures::default())
         .setup(|app| {
             system_tray::setup(app.handle())?;
             Ok(())
