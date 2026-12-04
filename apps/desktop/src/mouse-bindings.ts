@@ -1,14 +1,16 @@
 import type { Binding, Config, Profile } from "./profiles";
 export const mouseButtons = [
-  { code: 1, name: "Botão esquerdo", x: 36, y: 23 },
-  { code: 3, name: "Botão direito", x: 64, y: 23 },
-  { code: 2, name: "Roda (clique)", x: 50, y: 22 },
-  { code: 8, name: "Botão lateral 2", x: 19, y: 41 },
-  { code: 9, name: "Botão lateral 1", x: 19, y: 56 },
+  { code: 1, label: 1, name: "Botão esquerdo", x: 36, y: 23 },
+  { code: 3, label: 3, name: "Botão direito", x: 64, y: 23 },
+  { code: 2, label: 2, name: "Roda (clique)", x: 50, y: 22 },
+  // 8 is the kernel's BTN_SIDE (back), the one nearer the palm; 9 is BTN_EXTRA (forward).
+  // The label is the number people know these buttons by; the code is what profiles store.
+  { code: 8, label: 4, name: "Botão lateral 2", x: 19, y: 56 },
+  { code: 9, label: 5, name: "Botão lateral 1", x: 19, y: 41 },
 ];
 // Symbolic button IDs follow the existing core convention; scroll is not a button.
 export function mouseControls(count = 5) {
-  return Array.from({ length: count }, (_, i) => mouseButtons[i] ?? { code: i + 5, name: `Botão extra ${i - 4}`, x: 78 + (i % 2) * 10, y: 14 + ((i - 5) % 9) * 8 });
+  return Array.from({ length: count }, (_, i) => mouseButtons[i] ?? { code: i + 5, label: i + 5, name: `Botão extra ${i - 4}`, x: 78 + (i % 2) * 10, y: 14 + ((i - 5) % 9) * 8 });
 }
 export type MouseAction = Binding["action"];
 export function mouseBinding(bindings: Binding[], scope: string | null, button: number, effective = false): Binding | undefined {

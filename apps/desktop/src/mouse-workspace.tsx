@@ -46,14 +46,14 @@ export function MouseWorkspace({ profile, revision, device, save, onDirtyChange 
           const label = description(b.code), active = selected === b.code;
           return <div key={b.code} className={`mouse-assignment${active ? " is-selected" : ""}`}>
             <AppButton type="button" className={`mouse-hotspot${active ? " is-selected" : ""}`} style={{ left: `${25 + b.x / 2}%`, top: `${b.y}%` }}
-              aria-label={`Configurar ${b.name}: ${label}`} aria-pressed={active} disabled={busy} onClick={() => setSelected(b.code)}>{b.code}</AppButton>
+              aria-label={`Configurar ${b.name}: ${label}`} aria-pressed={active} disabled={busy} onClick={() => setSelected(b.code)}>{b.label}</AppButton>
             <AppButton type="button" className="mouse-assignment-label" style={{ left: b.code === 3 || b.code === 2 ? "76%" : "0%", top: `${b.code === 2 ? 45 : b.y}%` }}
               aria-label={`Configurar ${b.name}: ${label}`} aria-pressed={active} disabled={busy} onClick={() => setSelected(b.code)}>
               <small>{b.name}</small><strong>{label}</strong>
             </AppButton>
           </div>;
         })}</div></div>
-        {controls.length > 5 && <details className="editor-controls-list"><summary>Mais botões ({controls.length - 5})</summary><ul className="mapping-list">{controls.slice(5).map(b => <li key={b.code}><AppButton type="button" disabled={busy} aria-pressed={selected === b.code} onClick={() => setSelected(b.code)}><span><strong>{b.name}</strong><small>{description(b.code)}</small></span><span>{b.code}</span></AppButton></li>)}</ul></details>}
+        {controls.length > 5 && <details className="editor-controls-list"><summary>Mais botões ({controls.length - 5})</summary><ul className="mapping-list">{controls.slice(5).map(b => <li key={b.code}><AppButton type="button" disabled={busy} aria-pressed={selected === b.code} onClick={() => setSelected(b.code)}><span><strong>{b.name}</strong><small>{description(b.code)}</small></span><span>{b.label}</span></AppButton></li>)}</ul></details>}
       </div>
       <section className="action-sidebar" aria-labelledby="mouse-action-title"><span className="eyebrow">AÇÃO SELECIONADA</span><h3 id="mouse-action-title">{controls.find(b => b.code === selected)?.name ?? `Botão ${selected}`}</h3>
         <fieldset disabled={busy}><label htmlFor="workspace-action-kind">Comportamento</label><AppSelect id="workspace-action-kind" value={current.kind} onValueChange={value => patch({ kind: value as MouseActionDraft["kind"] })}>

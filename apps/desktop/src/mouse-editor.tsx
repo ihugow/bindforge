@@ -36,13 +36,13 @@ export function MouseEditor({ profile, revision, device, simulation = true, save
       <div className="mouse-diagram"><MouseArt />{controls.slice(0, 5).map(b => {
         const binding = mouseBinding(bindings, scopeId, b.code, true);
         return <AppButton key={b.code} type="button" className={`mouse-hotspot${binding ? " is-mapped" : ""}`} style={{ left: `${b.x}%`, top: `${b.y}%` }}
-          aria-label={`Configurar ${b.name}`} title={`${b.name}: ${actionLabel(binding?.action)}`} disabled={busy} onClick={() => openControl(b.code)}>{b.code}</AppButton>;
+          aria-label={`Configurar ${b.name}`} title={`${b.name}: ${actionLabel(binding?.action)}`} disabled={busy} onClick={() => openControl(b.code)}>{b.label}</AppButton>;
       })}</div>
       <ul className="mapping-list">{controls.map(b => {
         const exact = mouseBinding(bindings, scopeId, b.code);
         const effective = mouseBinding(bindings, scopeId, b.code, true);
         return <li key={b.code}><AppButton type="button" disabled={busy} onClick={() => openControl(b.code)}>
-          <span><strong>{b.name}</strong><small>{actionLabel(effective?.action)}{scopeId && !exact && effective ? " · ação geral" : ""}</small></span><span className="control-number">{b.code}</span>
+          <span><strong>{b.name}</strong><small>{actionLabel(effective?.action)}{scopeId && !exact && effective ? " · ação geral" : ""}</small></span><span className="control-number">{b.label}</span>
         </AppButton></li>;
       })}</ul>
     </div>
