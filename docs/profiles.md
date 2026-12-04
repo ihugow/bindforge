@@ -42,9 +42,18 @@ Requer o daemon --kde com sua ponte temporária conectada ao KWin. O ID fica vis
 continua sendo uma ação explícita do usuário. A identificação usa os mesmos IDs
 exatos usados pela seleção de perfis (desktopFileName, com fallback resourceClass).
 
+Quando várias janelas compartilham o mesmo ID, como um launcher em Flatpak e o jogo
+que ele abre, a associação pode ser limitada a um programa: `ID | programa`, por
+exemplo `com.modrinth.ModrinthApp | java`. O programa é o nome que o KDE informa para
+a janela (`resourceName`) e é gravado no campo `executable` da regra. Após uma
+captura, o painel oferece **Limitar ao programa** quando esse nome está disponível;
+a captura sozinha continua incluindo apenas o ID. Uma associação só com o ID vale
+para todas as janelas do aplicativo, e a limitada a um programa prevalece sobre ela
+quando as prioridades são iguais.
+
 A seleção usa as regras do core: maior prioridade, maior especificidade da regra
 que corresponde e menor ID lexical. O formulário informa sobreposições e oferece
-prioridade nas opções avançadas. Regras com executável ou título são preservadas
+prioridade nas opções avançadas. Regras com título, ou sem ID de aplicativo, são preservadas
 integralmente ao editar nome, prioridade e ativação; suas associações ficam bloqueadas.
 
 A edição é aberta pelo botão de lápis no card. **Excluir perfil** fica no rodapé

@@ -62,21 +62,32 @@ impl FocusReceiver {
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] connection: &zbus::Connection,
     ) -> fdo::Result<()> {
-        self.receive(desktop_file_name, resource_class, 0, header, connection).await
+        self.receive(desktop_file_name, resource_class, 0, String::new(), header, connection).await
     }
     async fn focus_changed_with_process(
         &self, desktop_file_name: String, resource_class: String, process_id: String,
         #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection,
     ) -> fdo::Result<()> {
-        if process_id.is_empty() || process_id.len() > 10 || !process_id.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(fdo::Error::InvalidArgs("invalid process ID".into()));
-        }
-        let pid = process_id.parse::<u32>().map_err(|_| fdo::Error::InvalidArgs("invalid process ID".into()))?;
-        self.receive(desktop_file_name, resource_class, pid, header, connection).await
+        self.receive(desktop_file_name, resource_class, process(&process_id)?, String::new(), header, connection).await
+    }
+    /// `resource_name` is the program name KWin holds for the window. It tells
+    /// apart windows that share one application ID, such as a sandboxed launcher
+    /// and the game it starts.
+    async fn focus_changed_with_details(
+        &self, desktop_file_name: String, resource_class: String, process_id: String, resource_name: String,
+        #[zbus(header)] header: Header<'_>, #[zbus(connection)] connection: &zbus::Connection,
+    ) -> fdo::Result<()> {
+        self.receive(desktop_file_name, resource_class, process(&process_id)?, resource_name, header, connection).await
     }
 }
+fn process(id: &str) -> fdo::Result<u32> {
+    if id.is_empty() || id.len() > 10 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(fdo::Error::InvalidArgs("invalid process ID".into()));
+    }
+    id.parse::<u32>().map_err(|_| fdo::Error::InvalidArgs("invalid process ID".into()))
+}
 impl FocusReceiver {
-    async fn receive(&self, desktop_file_name: String, resource_class: String, pid: u32, header: Header<'_>, connection: &zbus::Connection) -> fdo::Result<()> {
+    async fn receive(&self, desktop_file_name: String, resource_class: String, pid: u32, program: String, header: Header<'_>, connection: &zbus::Connection) -> fdo::Result<()> {
         let sequence = self.sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let sender = header.sender().ok_or_else(|| fdo::Error::AccessDenied("missing sender".into()))?;
         let proxy = fdo::DBusProxy::new(connection).await?;
@@ -85,7 +96,7 @@ impl FocusReceiver {
         if sender.as_str() != owner.as_str() {
             return Err(fdo::Error::AccessDenied("only the current KWin owner may publish focus".into()));
         }
-        for field in [&desktop_file_name, &resource_class] {
+        for field in [&desktop_file_name, &resource_class, &program] {
             if field.len() > MAX_FIELD_BYTES || field.chars().any(char::is_control) {
                 return Err(fdo::Error::InvalidArgs("invalid focus metadata".into()));
             }
@@ -99,6 +110,9 @@ impl FocusReceiver {
             if let Some(identity) = resolved {
                 event = WindowEvent::Focused(remap_core::ActiveWindow { app_id: Some(identity), ..Default::default() });
             }
+        }
+        if let WindowEvent::Focused(window) = &mut event {
+            window.executable = Some(program).filter(|name| !name.trim().is_empty());
         }
         self.bridge.update(|s| s.focus_received = true);
         self.capture.observe(sequence, owner.as_str(), &event);

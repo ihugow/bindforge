@@ -11,10 +11,13 @@ O serviço é registrado **no bus de sessão**, com:
 - Nome: `org.bindforge.Daemon`
 - Caminho: `/org/bindforge/Daemon`
 - Interface: `org.bindforge.Daemon.Focus1`
-- Método atual: `FocusChangedWithProcess(desktop_file_name: s, resource_class: s, process_id: s) -> ()`.
+- Método atual: `FocusChangedWithDetails(desktop_file_name: s, resource_class: s, process_id: s, resource_name: s) -> ()`.
   O PID é decimal, transitório e não é persistido. A string evita conversões ambíguas
-  de números JavaScript no D-Bus. O método legado `FocusChanged(s, s)` continua aceito,
-  sem resolução por processo.
+  de números JavaScript no D-Bus. `resource_name` é o nome do programa que o KWin já
+  mantém para a janela (por exemplo `java`); ele distingue janelas que compartilham o
+  mesmo ID de aplicativo e chega às regras como `executable`. Os métodos anteriores
+  `FocusChangedWithProcess(s, s, s)` e `FocusChanged(s, s)` continuam aceitos, sem o
+  nome do programa.
 
 Cada chamada compara o remetente único da mensagem com o dono atual de
 `org.kde.KWin`, consultado no próprio bus. Ausência de KWin ou remetente diferente

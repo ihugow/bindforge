@@ -12,7 +12,7 @@ import { ProfileCard } from "./profile-card";
 import { Modal } from "./modal";
 import { WindowCapturePanel } from "./window-capture-panel";
 import type { CaptureStart } from "./window-capture";
-import { appIds, conflictingProfiles, removeProfile, updateProfile, type Config, type Draft, type Profile } from "./profiles";
+import { addAssociation, advancedRules, appIds, conflictingProfiles, narrowAssociation, removeProfile, ruleLines, updateProfile, type Config, type Draft, type Profile } from "./profiles";
 
 const findLocalCovers: FindSteamCovers = appIds => invoke("find_steam_covers", { appIds });
 
@@ -55,7 +55,10 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
   const [iconSearching, setIconSearching] = useState(false);
   const detected = useCallback((appId: string) => {
     setAutomaticIconApp(appId);
-    setDraft(d => d ? { ...d, apps: [...new Set([...appIds(d.apps), appId])].join("\n") } : d);
+    setDraft(d => d ? { ...d, apps: addAssociation(d.apps, appId) } : d);
+  }, []);
+  const narrow = useCallback((appId: string, program: string) => {
+    setDraft(d => d ? { ...d, apps: narrowAssociation(d.apps, appId, program) } : d);
   }, []);
   const [busy, setBusy] = useState(false);
   const [iconLoading, setIconLoading] = useState(false);
@@ -76,7 +79,7 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
     if (!config) return;
     editorTrigger.current = document.activeElement as HTMLElement;
     setError(""); setMessage(""); setCaptureOpen(false); setAutomaticIconApp(null);
-    setDraft({ icon: profile?.icon ?? null, id: profile?.id ?? null, name: profile?.name ?? "", apps: profile?.rules.map(r => r.app_id).filter(Boolean).join("\n") ?? "", priority: String(profile?.priority ?? 10), enabled: profile?.enabled ?? true, source: config.fallback_id });
+    setDraft({ icon: profile?.icon ?? null, id: profile?.id ?? null, name: profile?.name ?? "", apps: ruleLines(profile?.rules ?? []), priority: String(profile?.priority ?? 10), enabled: profile?.enabled ?? true, source: config.fallback_id });
   }
   function patch(value: Partial<Draft>) { setDraft(d => d ? { ...d, ...value } : d); }
   async function chooseIcon(event: React.ChangeEvent<HTMLInputElement>) {
@@ -115,7 +118,7 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
   const fallback = !!draft?.id && draft.id === config?.fallback_id;
   const conflicts = config && draft ? conflictingProfiles(config, draft) : [];
   const selected = config?.profiles.find(p => p.id === draft?.id);
-  const advanced = selected?.rules.some(r => r.executable !== null || r.title_contains !== null) ?? false;
+  const advanced = !!selected && advancedRules(selected.rules);
   return <section className="profiles-panel" aria-labelledby="profiles-heading">
     <div className="workspace-page-heading"><div><h2 id="profiles-heading" tabIndex={-1}>Seus perfis</h2><p>Crie perfis para personalizar suas ações em cada aplicativo.</p></div>
       {native && <div className="workspace-page-actions"><AppButton type="button" className="secondary-button" disabled={busy || !!draft || !!deleteId} onClick={reload}>Recarregar lista</AppButton>
@@ -150,7 +153,7 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
         </div></div>
         {!fallback && <><label htmlFor="profile-apps">IDs dos aplicativos — um por linha</label>
           <textarea id="profile-apps" required={!advanced} rows={3} value={draft.apps} onChange={e => patch({ apps: e.target.value })} placeholder={"firefox\norg.kde.konsole"} disabled={advanced || busy} />
-          <p className="hint">O ID deve corresponder exatamente ao informado pelo KDE. {advanced && "Este perfil tem regras avançadas; suas associações são preservadas nesta tela."}</p>
+          <p className="hint">O ID deve corresponder exatamente ao informado pelo KDE. Para limitar a um programa do aplicativo, acrescente “ | programa”, como em <code>com.modrinth.ModrinthApp | java</code>. {advanced && "Este perfil tem regras avançadas; suas associações são preservadas nesta tela."}</p>
           {appIds(draft.apps).some(id => id.toLowerCase() === "gamescope") && <p role="status">A associação “gamescope” é genérica e não identifica um jogo específico. Use a detecção atualizada para obter um ID como steam:1808500.</p>}
           {appIds(draft.apps).some(id => ["steam_proton", "steam_app_default", "steam_app_0"].includes(id.toLowerCase())) && <p role="status">Esta associação é genérica: vale para qualquer jogo iniciado pelo Proton sem ID da Steam, e só quando o jogo não pôde ser identificado. Use “Detectar pela janela” com o jogo aberto para obter um ID próprio, como proton:Jogo.exe.</p>}
           {!advanced && <><AppButton type="button" disabled={!connected || captureOpen} onClick={() => { captureTrigger.current = document.activeElement as HTMLElement; setCaptureOpen(true); }}>Detectar pela janela</AppButton>
@@ -179,7 +182,7 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
       </fieldset>
     </form>
     {captureOpen && <Modal title="Detectar aplicativo pela janela" compact restoreFocus={captureTrigger} onDismiss={() => setCaptureOpen(false)}>
-      <WindowCapturePanel connected={connected} detected={detected} pending={setCapturePending} close={() => setCaptureOpen(false)} start={captureStart} />
+      <WindowCapturePanel connected={connected} detected={detected} narrow={narrow} pending={setCapturePending} close={() => setCaptureOpen(false)} start={captureStart} />
     </Modal>}
     </Modal>}
     {active && deleteTarget && <Modal title={`Excluir perfil ${deleteTarget.name}`} compact busy={busy} initialFocus="[data-cancel-delete]" restoreFocus={deleteTrigger}
