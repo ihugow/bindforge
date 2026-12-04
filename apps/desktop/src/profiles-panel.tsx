@@ -152,6 +152,7 @@ export function ProfilesPanel({ native, connected, onSaved, api = nativeApi, cap
           <textarea id="profile-apps" required={!advanced} rows={3} value={draft.apps} onChange={e => patch({ apps: e.target.value })} placeholder={"firefox\norg.kde.konsole"} disabled={advanced || busy} />
           <p className="hint">O ID deve corresponder exatamente ao informado pelo KDE. {advanced && "Este perfil tem regras avançadas; suas associações são preservadas nesta tela."}</p>
           {appIds(draft.apps).some(id => id.toLowerCase() === "gamescope") && <p role="status">A associação “gamescope” é genérica e não identifica um jogo específico. Use a detecção atualizada para obter um ID como steam:1808500.</p>}
+          {appIds(draft.apps).some(id => ["steam_proton", "steam_app_default", "steam_app_0"].includes(id.toLowerCase())) && <p role="status">Esta associação é genérica: vale para qualquer jogo iniciado pelo Proton sem ID da Steam, e só quando o jogo não pôde ser identificado. Use “Detectar pela janela” com o jogo aberto para obter um ID próprio, como proton:Jogo.exe.</p>}
           {!advanced && <><AppButton type="button" disabled={!connected || captureOpen} onClick={() => { captureTrigger.current = document.activeElement as HTMLElement; setCaptureOpen(true); }}>Detectar pela janela</AppButton>
             {!connected && <p className="hint">Conecte o daemon KDE para usar a detecção automática.</p>}
           </>}</>}

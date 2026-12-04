@@ -8,7 +8,7 @@ pub mod native;
 #[cfg(target_os = "linux")]
 mod steam;
 #[cfg(target_os = "linux")]
-pub use steam::{gamescope_steam_identity, gamescope_window_identity};
+pub use steam::{gamescope_steam_identity, gamescope_window_identity, proton_window_identity};
 #[cfg(target_os = "linux")]
 pub use linux::LinuxDeviceEnumerator;
 #[cfg(all(target_os = "linux", feature = "dbus"))]

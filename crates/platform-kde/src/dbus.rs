@@ -92,8 +92,10 @@ impl FocusReceiver {
         }
         let mut event = KwinFocus { desktop_file_name, resource_class }.into_event();
         let raw_id = match &event { WindowEvent::Focused(window) => window.app_id.clone().unwrap_or_default(), WindowEvent::NoActiveWindow => String::new() };
-        if (raw_id.is_empty() || raw_id.eq_ignore_ascii_case("gamescope")) && pid != 0 {
-            let resolved = blocking::unblock(move || platform_linux::gamescope_window_identity(&raw_id, pid)).await;
+        if pid != 0 {
+            // Each resolver only acts on the generic labels it knows; any other window keeps its ID.
+            let resolved = blocking::unblock(move || platform_linux::gamescope_window_identity(&raw_id, pid)
+                .or_else(|| platform_linux::proton_window_identity(&raw_id, pid))).await;
             if let Some(identity) = resolved {
                 event = WindowEvent::Focused(remap_core::ActiveWindow { app_id: Some(identity), ..Default::default() });
             }

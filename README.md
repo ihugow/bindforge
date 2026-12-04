@@ -405,6 +405,14 @@ pelo KWin, sem procurar jogos em outros processos. A resolução também funcion
 quando o KWin fornece o PID, mas deixa os IDs da janela vazios. Se a identificação não estiver disponível, a captura avisa e
 não acrescenta `gamescope` como se fosse um jogo específico. Associações manuais a
 `gamescope` recebem um aviso e correspondem apenas aos casos não resolvidos.
+Jogos iniciados pelo Proton fora da biblioteca da Steam não têm AppId e se
+apresentam ao KDE com uma classe genérica (`steam_proton`, `steam_app_default` ou
+`steam_app_0`), igual para todos eles. Nesses casos o daemon identifica a janela
+pelo executável Windows do próprio processo informado pelo KWin, por exemplo
+`proton:FortniteClient-Win64-Shipping.exe`. Apenas o nome do arquivo é usado, sem
+caminho nem argumentos. Se o processo não puder ser lido, a classe genérica é
+mantida; uma associação manual a ela corresponde apenas a esses casos não resolvidos.
+
 A ponte incluída no daemon é usada automaticamente ao reiniciá-lo. Não é necessário alterar as opções gráficas do jogo.
 
 O formato e os limites estão em [docs/profiles.md](docs/profiles.md).
