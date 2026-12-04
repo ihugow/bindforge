@@ -140,6 +140,21 @@ fn authenticates_and_recovers_across_compositor_owner_changes() {
     assert_eq!(monitor.next_event().unwrap(), focused("firefox"));
     send_process(&kwin, "gamescope", "0").unwrap();
     assert_eq!(monitor.next_event().unwrap(), focused("gamescope"));
+    // A Proton window with no Steam ID is named after the Windows program its
+    // own process shows; a class that already names a game is never replaced.
+    use std::os::unix::process::CommandExt;
+    let proton_game = GameProcess(Command::new("/bin/sleep").arg0("Z:\\Games\\Fortnite\\FortniteClient-Win64-Shipping.exe").arg("30").spawn().unwrap());
+    let proton_capture = remap_ipc::dbus::WindowCapture::at_address(&bus.address).unwrap();
+    send_process(&kwin, "steam_proton", &proton_game.0.id().to_string()).unwrap();
+    assert_eq!(monitor.next_event().unwrap(), focused("proton:FortniteClient-Win64-Shipping.exe"));
+    assert_eq!(proton_capture.poll().unwrap().as_deref(), Some("proton:FortniteClient-Win64-Shipping.exe"));
+    drop(proton_capture);
+    send_process(&kwin, "steam_app_570", &proton_game.0.id().to_string()).unwrap();
+    assert_eq!(monitor.next_event().unwrap(), focused("steam_app_570"));
+    send_process(&kwin, "steam_proton", &std::process::id().to_string()).unwrap();
+    assert_eq!(monitor.next_event().unwrap(), focused("steam_proton"));
+    send_process(&kwin, "steam_proton", "0").unwrap();
+    assert_eq!(monitor.next_event().unwrap(), focused("steam_proton"));
     let capture = remap_ipc::dbus::WindowCapture::at_address(&bus.address).unwrap();
     kwin.close().unwrap();
     assert!(capture.poll().is_err());

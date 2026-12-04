@@ -1,5 +1,6 @@
 //! Resolve a per-game Gamescope launch using its own SteamAppId, never a
 //! machine-wide search for a running game. Other environment values are discarded.
+//! A Proton window with no Steam ID is told apart by its own Windows executable.
 use std::{fs, io::Read, path::Path};
 use std::os::unix::fs::MetadataExt;
 const MAX_ENV: usize = 256 * 1024;
@@ -82,6 +83,38 @@ fn resolve_at(proc_root: &Path, pid: u32) -> Option<String> {
     if start_time(&bounded(&process.join("stat"), 8192)?)? != before { return None; }
     Some(app.map(|id| format!("steam:{id}")).unwrap_or_else(|| "gamescope".into()))
 }
+/// Window classes Proton reports when the launch carries no Steam application
+/// ID, so every game started that way shares them.
+fn is_generic_proton_class(app_id: &str) -> bool {
+    ["steam_proton", "steam_app_default", "steam_app_0"].iter().any(|class| app_id.eq_ignore_ascii_case(class))
+}
+/// Wine shows the Windows program as argv[0], as a Windows or a Unix path.
+fn windows_executable(command_line: &[u8]) -> Option<&str> {
+    let first = std::str::from_utf8(command_line.split(|b| *b == 0).next()?).ok()?;
+    let name = first.rsplit(['/', '\\']).next()?;
+    let stem = name.len().checked_sub(4).filter(|at| name.is_char_boundary(*at) && name[*at..].eq_ignore_ascii_case(".exe")).map(|at| &name[..at])?;
+    (!stem.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)).then_some(name)
+}
+fn real_uid(status: &[u8]) -> Option<u32> {
+    std::str::from_utf8(status).ok()?.lines().find_map(|line| line.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
+}
+fn resolve_proton_at(proc_root: &Path, pid: u32) -> Option<String> {
+    if pid == 0 { return None; }
+    let process = proc_root.join(pid.to_string());
+    // The owner of /proc/PID can be root for a process that is not dumpable; status is exact.
+    if real_uid(&bounded(&process.join("status"), 16 * 1024)?)? != real_uid(&bounded(&proc_root.join("self/status"), 16 * 1024)?)? { return None; }
+    let before = start_time(&bounded(&process.join("stat"), 8192)?)?;
+    let command_line = bounded(&process.join("cmdline"), MAX_ENV)?;
+    let identity = format!("proton:{}", windows_executable(&command_line)?);
+    (start_time(&bounded(&process.join("stat"), 8192)?)? == before).then_some(identity)
+}
+/// Name a Proton window that carries no Steam ID after its Windows executable,
+/// for example `proton:Game.exe`. Only the process KWin reported is read, and a
+/// class that already names one game is left alone.
+pub fn proton_window_identity(app_id: &str, pid: u32) -> Option<String> {
+    if !is_generic_proton_class(app_id) { return None; }
+    resolve_proton_at(Path::new("/proc"), pid)
+}
 /// The daemon supplies pid from an authenticated KWin message, never UI input.
 /// Inaccessible processes, missing IDs, other owners and namespace mismatches
 /// remain unresolved rather than guessing the identity of a game.
@@ -106,6 +139,37 @@ mod tests {
             assert_eq!(steam_app_id(invalid), None);
         }
         assert_eq!(steam_app_id(&vec![0; MAX_ENV + 1]), None);
+    }
+    #[test]
+    fn names_a_proton_process_after_its_windows_executable() {
+        for (command, expected) in [
+            (b"Z:\\home\\user\\Games\\Fortnite\\FortniteClient-Win64-Shipping.exe\0-epicapp=Fortnite\0".as_slice(), Some("FortniteClient-Win64-Shipping.exe")),
+            (b"C:\\Program Files\\Some Game\\Game.EXE\0", Some("Game.EXE")),
+            (b"/home/user/Games/game.exe\0", Some("game.exe")), (b"game.exe", Some("game.exe")),
+            (b"/usr/bin/sleep\0--help\0", None), (b".exe\0", None), (b"C:\\dir.exe\\\0", None), (b"", None), (b"\xff.exe\0", None),
+            (b"C:\\a\nb.exe\0", None), (b"python\0game.exe\0", None),
+        ] {
+            assert_eq!(windows_executable(command), expected, "{:?}", String::from_utf8_lossy(command));
+        }
+        assert_eq!(windows_executable(format!("{}.exe\0", "a".repeat(125)).as_bytes()), None);
+        for class in ["steam_proton", "Steam_Proton", "steam_app_default", "steam_app_0"] { assert!(is_generic_proton_class(class)); }
+        for class in ["steam_app_570", "gamescope", "", "firefox", "steam_proton2"] { assert!(!is_generic_proton_class(class)); }
+        let root = std::env::temp_dir().join(format!("remap-proton-test-{}", std::process::id()));
+        let status = |uid: u32| format!("Name:\tx\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\nGid:\t5\n");
+        let mut fields = vec!["0"; 20]; fields[0] = "S"; fields[19] = "77";
+        for (pid, uid, command) in [("self", 1000, "test\0"), ("201", 1000, "Z:\\Games\\Game.exe\0-fullscreen\0"), ("202", 1001, "Z:\\Games\\Game.exe\0"), ("203", 1000, "/usr/bin/steam\0")] {
+            let process = root.join(pid); fs::create_dir_all(&process).unwrap();
+            fs::write(process.join("status"), status(uid)).unwrap();
+            fs::write(process.join("stat"), format!("1 (Game.exe) {}", fields.join(" "))).unwrap();
+            fs::write(process.join("cmdline"), command).unwrap();
+        }
+        assert_eq!(resolve_proton_at(&root, 201).as_deref(), Some("proton:Game.exe"));
+        assert_eq!(resolve_proton_at(&root, 202), None, "another user's process");
+        assert_eq!(resolve_proton_at(&root, 203), None, "not a Windows program");
+        assert_eq!(resolve_proton_at(&root, 0), None); assert_eq!(resolve_proton_at(&root, 999), None);
+        assert_eq!(proton_window_identity("steam_app_570", std::process::id()), None);
+        assert_eq!(proton_window_identity("steam_proton", std::process::id()), None);
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn recognizes_only_the_explicit_steam_child_launch_marker() {
