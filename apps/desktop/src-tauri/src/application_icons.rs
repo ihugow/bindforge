@@ -4,14 +4,19 @@ use base64::Engine;
 use gtk::{gio, gdk_pixbuf::Pixbuf, prelude::*};
 
 #[derive(serde::Serialize)]
-pub struct ApplicationIcon { pub app_id: String, pub name: String, pub icon: String }
+pub struct ApplicationIcon {
+    pub app_id: String, pub name: String, pub icon: String,
+    /// False when `name` is only a placeholder built from the ID.
+    pub name_known: bool,
+}
 
 fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 4096 && !id.chars().any(char::is_control)
         && !id.contains('/') && !id.contains('\\') && id != "." && id != ".."
 }
+/// A Gamescope launch is detected as `steam:<id>`; a Proton window reports `steam_app_<id>`.
 fn steam_id(id: &str) -> Option<&str> {
-    id.strip_prefix("steam:").filter(|v| !v.is_empty() && v.len() <= 10 && v.bytes().all(|b| b.is_ascii_digit()))
+    id.strip_prefix("steam:").or_else(|| id.strip_prefix("steam_app_")).filter(|v| !v.is_empty() && v.len() <= 10 && v.bytes().all(|b| b.is_ascii_digit()))
 }
 fn matches_app(app: &gio::DesktopAppInfo, id: &str) -> bool {
     if let Some(game) = steam_id(id) {
@@ -27,6 +32,46 @@ pub(crate) fn steam_roots() -> Vec<PathBuf> {
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return vec![]; };
     let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(".local/share"));
     vec![data.join("Steam"), home.join(".steam/steam"), home.join(".steam/root"), home.join(".var/app/com.valvesoftware.Steam/data/Steam")]
+}
+/// The quoted strings on one line of Valve's text KeyValues files.
+fn vdf_strings(line: &str) -> Vec<String> {
+    let mut strings = vec![];
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if c != '"' { continue; }
+        let mut value = String::new();
+        loop {
+            match chars.next() {
+                None => return strings,
+                Some('"') => break,
+                Some('\\') => if let Some(escaped) = chars.next() { value.push(match escaped { 'n' => '\n', 't' => '\t', other => other }); },
+                Some(other) => value.push(other),
+            }
+        }
+        strings.push(value);
+    }
+    strings
+}
+fn vdf_values(path: &Path, key: &str) -> Vec<String> {
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024) { return vec![]; }
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![]; };
+    text.lines().filter_map(|line| {
+        let mut strings = vdf_strings(line);
+        (strings.len() == 2 && strings[0].eq_ignore_ascii_case(key)).then(|| strings.remove(1))
+    }).collect()
+}
+/// The installed game's title, from its manifest in any of Steam's library folders.
+fn steam_game_name(roots: &[PathBuf], game: &str) -> Option<String> {
+    for root in roots {
+        let mut libraries = vec![root.clone()];
+        libraries.extend(vdf_values(&root.join("steamapps/libraryfolders.vdf"), "path").into_iter().take(64).map(PathBuf::from).filter(|p| p.is_absolute()));
+        for library in libraries {
+            let names = vdf_values(&library.join(format!("steamapps/appmanifest_{game}.acf")), "name");
+            let Some(name) = names.first().map(|name| name.trim()) else { continue; };
+            if !name.is_empty() && !name.chars().any(char::is_control) { return Some(name.chars().take(128).collect()); }
+        }
+    }
+    None
 }
 fn cached_game_images(root: &Path, game: &str) -> Vec<PathBuf> {
     let cache = root.join("appcache/librarycache");
@@ -73,6 +118,8 @@ pub fn find(ids: Vec<String>) -> Result<Vec<ApplicationIcon>, String> {
     let mut result = vec![];
     for id in ids {
         if result.iter().any(|item: &ApplicationIcon| item.app_id == id) { continue; }
+        // Both spellings of one game would otherwise offer the same icon twice.
+        if steam_id(&id).is_some_and(|game| result.iter().any(|item| steam_id(&item.app_id) == Some(game))) { continue; }
         let desktop_id = if id.ends_with(".desktop") { id.clone() } else { format!("{id}.desktop") };
         let app = if steam_id(&id).is_some() { None } else { gio::DesktopAppInfo::new(&desktop_id) }
             .or_else(|| applications.iter().find(|app| matches_app(app, &id)).cloned());
@@ -87,8 +134,10 @@ pub fn find(ids: Vec<String>) -> Result<Vec<ApplicationIcon>, String> {
                 })
             }));
         if let Some(icon) = icon {
-            let name = app.map(|app| app.display_name().to_string()).unwrap_or_else(|| steam_id(&id).map(|game| format!("Jogo Steam {game}")).unwrap_or_else(|| id.clone()));
-            result.push(ApplicationIcon { app_id: id, name, icon });
+            let known = app.map(|app| app.display_name().to_string()).or_else(|| steam_id(&id).and_then(|game| steam_game_name(&roots, game)));
+            let name_known = known.is_some();
+            let name = known.unwrap_or_else(|| steam_id(&id).map(|game| format!("Jogo Steam {game}")).unwrap_or_else(|| id.clone()));
+            result.push(ApplicationIcon { app_id: id, name, icon, name_known });
         }
     }
     Ok(result)
@@ -132,6 +181,24 @@ mod tests {
         for id in ["../secret", "/tmp/icon", "a\\b", "", "a\nb", ".."] { assert!(!valid_id(id)); }
         for id in ["steam:../123", "steam:", "steam:123oops", "steam:12345678901"] { assert!(steam_id(id).is_none()); }
         assert_eq!(steam_id("steam:1808500"), Some("1808500"));
+        assert_eq!(steam_id("steam_app_2767030"), Some("2767030"));
+        for id in ["steam_app_", "steam_app_123oops", "steam_proton", "steam_app_12345678901"] { assert!(steam_id(id).is_none()); }
+    }
+    #[test]
+    fn reads_game_names_from_manifests_in_every_steam_library() {
+        let root = std::env::temp_dir().join(format!("bindforge-game-names-{}", std::process::id()));
+        let (main, other) = (root.join("main"), root.join("other"));
+        for library in [&main, &other] { std::fs::create_dir_all(library.join("steamapps")).unwrap(); }
+        std::fs::write(main.join("steamapps/libraryfolders.vdf"), format!("\"libraryfolders\"\n{{\n\t\"1\"\n\t{{\n\t\t\"path\"\t\t\"{}\"\n\t\t\"path\"\t\t\"relative\"\n\t}}\n}}\n", other.display())).unwrap();
+        std::fs::write(main.join("steamapps/appmanifest_570.acf"), "\"AppState\"\n{\n\t\"appid\"\t\t\"570\"\n\t\"name\"\t\t\"Dota \\\"2\\\"\"\n\t\"UserConfig\"\n\t{\n\t\t\"name\"\t\t\"other\"\n\t}\n}\n").unwrap();
+        std::fs::write(other.join("steamapps/appmanifest_2767030.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"Marvel Rivals\"\n}\n").unwrap();
+        std::fs::write(main.join("steamapps/appmanifest_440.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"  \"\n\t\"name\"\t\t\"unterminated\n}\n").unwrap();
+        let roots = [root.join("missing"), main.clone()];
+        assert_eq!(steam_game_name(&roots, "570").as_deref(), Some("Dota \"2\""));
+        assert_eq!(steam_game_name(&roots, "2767030").as_deref(), Some("Marvel Rivals"));
+        assert_eq!(steam_game_name(&roots, "440"), None);
+        assert_eq!(steam_game_name(&roots, "57"), None);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn steam_cache_supports_flat_and_hashed_layouts_for_the_exact_game() {
