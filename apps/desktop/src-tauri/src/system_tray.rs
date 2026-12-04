@@ -9,7 +9,8 @@ mod remapping;
 
 const TRAY_ID: &str = "bindforge-tray";
 
-fn reopen(app: &AppHandle) -> tauri::Result<()> {
+/// Bring the editor back, whether it was hidden to the tray or minimized.
+pub fn reopen(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("main") {
         window.unminimize()?;
         window.show()?;
